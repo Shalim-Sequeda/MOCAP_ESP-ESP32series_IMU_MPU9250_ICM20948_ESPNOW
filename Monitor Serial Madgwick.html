@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Monitor Serial con Filtro Madgwick y Mapeo de Ejes</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 20px;
+            background-color: #f5f5f5;
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+        }
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 15px;
+            background: white;
+            padding: 10px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .controls label {
+            font-weight: bold;
+            margin-right: 5px;
+        }
+        button {
+            padding: 8px 16px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            background-color: #007bff;
+            color: white;
+            font-size: 14px;
+            transition: background-color 0.2s;
+        }
+        button:hover:not(:disabled) {
+            background-color: #0056b3;
+        }
+        button:disabled {
+            background-color: #cccccc;
+            cursor: not-allowed;
+        }
+        select, input {
+            padding: 8px;
+            border-radius: 4px;
+            border: 1px solid #ccc;
+            min-width: 120px;
+        }
+        .axis-config {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 20px;
+            background: #eef2f5;
+            padding: 10px;
+            border-radius: 8px;
+            margin-bottom: 15px;
+        }
+        .axis-group {
+            display: flex;
+            flex-direction: column;
+            gap: 5px;
+        }
+        .axis-group h3 {
+            margin: 0;
+            font-size: 14px;
+            color: #555;
+            text-align: center;
+        }
+        .axis-row {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .axis-row label {
+            min-width: 30px;
+            font-weight: bold;
+        }
+        .status {
+            margin-left: auto;
+            font-weight: bold;
+            color: #28a745;
+        }
+        .monitor {
+            background: #1e1e1e;
+            color: #d4d4d4;
+            padding: 10px;
+            border-radius: 8px;
+            height: 200px;
+            overflow-y: auto;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            margin-bottom: 20px;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+        .charts {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+        .chart-container {
+            background: white;
+            padding: 15px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        .chart-container h2 {
+            margin-top: 0;
+            text-align: center;
+            color: #555;
+        }
+        canvas {
+            max-height: 300px;
+        }
+        @media (max-width: 768px) {
+            .charts {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+<body>
+    <h1>Monitor Serial con Filtro Madgwick y Mapeo de Ejes</h1>
+
+    <div class="controls">
+        <label for="portSelect">Puerto:</label>
+        <select id="portSelect"></select>
+        <label for="baudSelect">Baudios:</label>
+        <select id="baudSelect">
+            <option value="9600">9600</option>
+            <option value="19200">19200</option>
+            <option value="38400">38400</option>
+            <option value="57600">57600</option>
+            <option value="74880">74880</option>
+            <option value="115200" selected>115200</option>
+            <option value="230400">230400</option>
+            <option value="250000">250000</option>
+            <option value="500000">500000</option>
+            <option value="1000000">1000000</option>
+            <option value="2000000">2000000</option>
+        </select>
+        <button id="connectBtn">Conectar</button>
+        <button id="disconnectBtn" disabled>Desconectar</button>
+        <span id="status" class="status">Desconectado</span>
+    </div>
+
+    <div class="axis-config">
+        <div class="axis-group">
+            <h3>Acelerómetro</h3>
+            <div class="axis-row"><label>X</label><select id="axMap"></select></div>
+            <div class="axis-row"><label>Y</label><select id="ayMap"></select></div>
+            <div class="axis-row"><label>Z</label><select id="azMap"></select></div>
+        </div>
+        <div class="axis-group">
+            <h3>Giroscopio</h3>
+            <div class="axis-row"><label>X</label><select id="gxMap"></select></div>
+            <div class="axis-row"><label>Y</label><select id="gyMap"></select></div>
+            <div class="axis-row"><label>Z</label><select id="gzMap"></select></div>
+        </div>
+        <div class="axis-group">
+            <h3>Magnetómetro</h3>
+            <div class="axis-row"><label>X</label><select id="mxMap"></select></div>
+            <div class="axis-row"><label>Y</label><select id="myMap"></select></div>
+            <div class="axis-row"><label>Z</label><select id="mzMap"></select></div>
+        </div>
+        <button id="resetMappingBtn">Restablecer mapeo</button>
+    </div>
+
+    <div class="controls">
+        <button id="startBtn" disabled>Iniciar Lectura</button>
+        <button id="stopBtn" disabled>Detener Lectura</button>
+        <button id="calibrateBtn" disabled>Calibrar Giroscopio</button>
+        <button id="saveBtn">Guardar CSV</button>
+        <button id="clearBtn">Limpiar Gráficos</button>
+    </div>
+
+    <h2>Monitor Serial</h2>
+    <div id="serialMonitor" class="monitor"></div>
+
+    <div class="charts">
+        <div class="chart-container">
+            <h2>Cuaterniones (Qw, Qx, Qy, Qz)</h2>
+            <canvas id="chart1"></canvas>
+        </div>
+        <div class="chart-container">
+            <h2>Ángulos de Euler (Roll, Pitch, Yaw)</h2>
+            <canvas id="chart2"></canvas>
+        </div>
+    </div>
+
+    <script>
+        // ==================== VARIABLES GLOBALES ====================
+        let port = null;
+        let reader = null;
+        let isReading = false;
+        let dataBuffer = '';
+        let authorizedPorts = [];
+        let csvData = [];
+        let chart1, chart2;
+        const maxPoints = 200;
+
+        // Arrays para gráficos
+        let timeArr = [], qwArr = [], qxArr = [], qyArr = [], qzArr = [];
+        let rollArr = [], pitchArr = [], yawArr = [];
+
+        // Estado del filtro Madgwick
+        let q0 = 1, q1 = 0, q2 = 0, q3 = 0;
+        let beta = 0.1;
+        let sampleFreq = 100; // Hz
+        let lastTimestamp = null;
+        let lastT = null;
+
+        // Calibración de giroscopio
+        let gyroBias = { x: 0, y: 0, z: 0 };
+        let calibrating = false;
+        let calibrationSamples = [];
+        const CALIBRATION_SAMPLES = 100;
+
+        // Contador para throttle de gráficos
+        let chartUpdateCounter = 0;
+
+        // Mapeo de ejes (por defecto identidad sin inversión)
+        const axisOptions = ['X', 'Y', 'Z', '-X', '-Y', '-Z'];
+        const axisMap = {
+            ax: 'X', ay: 'Y', az: 'Z',
+            gx: 'X', gy: 'Y', gz: 'Z',
+            mx: 'X', my: 'Y', mz: 'Z'
+        };
+
+        // ==================== INICIALIZACIÓN ====================
+        window.addEventListener('load', async () => {
+            if (!('serial' in navigator)) {
+                alert('Tu navegador no soporta Web Serial API. Usa Chrome o Edge en un contexto seguro (HTTPS o localhost).');
+                return;
+            }
+
+            initAxisSelectors();
+            initCharts();
+            await listPorts();
+
+            if (authorizedPorts.length >= 1) {
+                try {
+                    await openPort(authorizedPorts[0]);
+                } catch (err) {
+                    console.log('Auto-conexión fallida, esperando interacción del usuario.');
+                }
+            }
+
+            navigator.serial.addEventListener('connect', () => {
+                listPorts();
+                logToMonitor('Dispositivo conectado');
+            });
+            navigator.serial.addEventListener('disconnect', (e) => {
+                listPorts();
+                logToMonitor('Dispositivo desconectado');
+                if (port === e.target) {
+                    port = null;
+                    document.getElementById('status').textContent = 'Desconectado';
+                    document.getElementById('connectBtn').disabled = false;
+                    document.getElementById('disconnectBtn').disabled = true;
+                    document.getElementById('startBtn').disabled = true;
+                    document.getElementById('stopBtn').disabled = true;
+                    document.getElementById('calibrateBtn').disabled = true;
+                }
+            });
+        });
+
+        function initAxisSelectors() {
+            const ids = ['axMap', 'ayMap', 'azMap', 'gxMap', 'gyMap', 'gzMap', 'mxMap', 'myMap', 'mzMap'];
+            ids.forEach(id => {
+                const select = document.getElementById(id);
+                axisOptions.forEach(opt => {
+                    const option = document.createElement('option');
+                    option.value = opt;
+                    option.textContent = opt;
+                    select.appendChild(option);
+                });
+                // Establecer selección por defecto según axisMap
+                const key = id.replace('Map', ''); // p.ej. 'ax'
+                select.value = axisMap[key];
+                select.addEventListener('change', (e) => {
+                    axisMap[key] = e.target.value;
+                    logToMonitor(`Mapeo de ${key} cambiado a ${e.target.value}`);
+                });
+            });
+        }
+
+        function resetMapping() {
+            Object.keys(axisMap).forEach(key => {
+                // Reasignar con el valor por defecto
+                if (key.startsWith('ax') || key.startsWith('gx') || key.startsWith('mx')) axisMap[key] = 'X';
+                else if (key.startsWith('ay') || key.startsWith('gy') || key.startsWith('my')) axisMap[key] = 'Y';
+                else axisMap[key] = 'Z';
+                // Actualizar select
+                const select = document.getElementById(key + 'Map');
+                if (select) select.value = axisMap[key];
+            });
+            logToMonitor('Mapeo de ejes restablecido.');
+        }
+
+        // ==================== GRÁFICOS ====================
+        function initCharts() {
+            const ctx1 = document.getElementById('chart1').getContext('2d');
+            chart1 = new Chart(ctx1, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [
+                        { label: 'Qw', data: [], borderColor: 'red', fill: false, tension: 0.1, pointRadius: 0 },
+                        { label: 'Qx', data: [], borderColor: 'green', fill: false, tension: 0.1, pointRadius: 0 },
+                        { label: 'Qy', data: [], borderColor: 'blue', fill: false, tension: 0.1, pointRadius: 0 },
+                        { label: 'Qz', data: [], borderColor: 'orange', fill: false, tension: 0.1, pointRadius: 0 }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    animation: false,
+                    scales: {
+                        x: { title: { display: true, text: 'Tiempo' } },
+                        y: { title: { display: true, text: 'Valor' }, min: -1.1, max: 1.1 }
+                    }
+                }
+            });
+
+            const ctx2 = document.getElementById('chart2').getContext('2d');
+            chart2 = new Chart(ctx2, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [
+                        { label: 'Roll', data: [], borderColor: 'purple', fill: false, tension: 0.1, pointRadius: 0 },
+                        { label: 'Pitch', data: [], borderColor: 'teal', fill: false, tension: 0.1, pointRadius: 0 },
+                        { label: 'Yaw', data: [], borderColor: 'brown', fill: false, tension: 0.1, pointRadius: 0 }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    animation: false,
+                    scales: {
+                        x: { title: { display: true, text: 'Tiempo' } },
+                        y: { title: { display: true, text: 'Ángulo (grados)' } }
+                    }
+                }
+            });
+        }
+
+        function updateCharts() {
+            chart1.data.labels = timeArr.map(t => t.toString());
+            chart1.data.datasets[0].data = qwArr;
+            chart1.data.datasets[1].data = qxArr;
+            chart1.data.datasets[2].data = qyArr;
+            chart1.data.datasets[3].data = qzArr;
+            chart1.update();
+
+            chart2.data.labels = timeArr.map(t => t.toString());
+            chart2.data.datasets[0].data = rollArr;
+            chart2.data.datasets[1].data = pitchArr;
+            chart2.data.datasets[2].data = yawArr;
+            chart2.update();
+        }
+
+        function addDataPoint(time, qw, qx, qy, qz, roll, pitch, yaw) {
+            timeArr.push(time);
+            qwArr.push(qw);
+            qxArr.push(qx);
+            qyArr.push(qy);
+            qzArr.push(qz);
+            rollArr.push(roll);
+            pitchArr.push(pitch);
+            yawArr.push(yaw);
+
+            if (timeArr.length > maxPoints) {
+                timeArr.shift();
+                qwArr.shift();
+                qxArr.shift();
+                qyArr.shift();
+                qzArr.shift();
+                rollArr.shift();
+                pitchArr.shift();
+                yawArr.shift();
+            }
+
+            chartUpdateCounter++;
+            if (chartUpdateCounter >= 5) {
+                chartUpdateCounter = 0;
+                updateCharts();
+            }
+        }
+
+        // ==================== CONEXIÓN SERIAL ====================
+        async function listPorts() {
+            try {
+                authorizedPorts = await navigator.serial.getPorts();
+                const select = document.getElementById('portSelect');
+                select.innerHTML = '';
+                if (authorizedPorts.length === 0) {
+                    select.innerHTML = '<option value="">No hay puertos autorizados</option>';
+                } else {
+                    authorizedPorts.forEach((p, index) => {
+                        const info = p.getInfo();
+                        const vid = info.usbVendorId ? info.usbVendorId.toString(16).padStart(4, '0') : 'N/A';
+                        const pid = info.usbProductId ? info.usbProductId.toString(16).padStart(4, '0') : 'N/A';
+                        const label = `Puerto ${index + 1}: VID:${vid} PID:${pid}`;
+                        const option = document.createElement('option');
+                        option.value = index;
+                        option.textContent = label;
+                        select.appendChild(option);
+                    });
+                }
+            } catch (err) {
+                console.error('Error al listar puertos:', err);
+            }
+        }
+
+        async function connectPort() {
+            try {
+                port = await navigator.serial.requestPort();
+                await openPort(port);
+                await listPorts();
+            } catch (err) {
+                console.error('Error al conectar:', err);
+                logToMonitor('Error al conectar: ' + err);
+            }
+        }
+
+        async function connectSelectedPort() {
+            const select = document.getElementById('portSelect');
+            const index = select.value;
+            if (index === '' || !authorizedPorts[index]) {
+                await connectPort();
+                return;
+            }
+            await openPort(authorizedPorts[index]);
+        }
+
+        async function openPort(selectedPort) {
+            try {
+                const baudRate = parseInt(document.getElementById('baudSelect').value);
+                await selectedPort.open({ baudRate: baudRate });
+                port = selectedPort;
+                document.getElementById('status').textContent = `Conectado (${baudRate} baudios)`;
+                document.getElementById('connectBtn').disabled = true;
+                document.getElementById('disconnectBtn').disabled = false;
+                document.getElementById('startBtn').disabled = true;
+                document.getElementById('stopBtn').disabled = false;
+                document.getElementById('calibrateBtn').disabled = false;
+
+                const info = port.getInfo();
+                const vid = info.usbVendorId ? info.usbVendorId.toString(16) : 'N/A';
+                const pid = info.usbProductId ? info.usbProductId.toString(16) : 'N/A';
+                logToMonitor(`Puerto abierto: VID:${vid} PID:${pid} a ${baudRate} baudios`);
+                startReading();
+            } catch (err) {
+                console.error('Error al abrir puerto:', err);
+                logToMonitor('Error al abrir puerto: ' + err);
+            }
+        }
+
+        async function disconnectPort() {
+            if (reader) {
+                await reader.cancel();
+                reader = null;
+            }
+            if (port) {
+                await port.close();
+                port = null;
+            }
+            isReading = false;
+            document.getElementById('status').textContent = 'Desconectado';
+            document.getElementById('connectBtn').disabled = false;
+            document.getElementById('disconnectBtn').disabled = true;
+            document.getElementById('startBtn').disabled = true;
+            document.getElementById('stopBtn').disabled = true;
+            document.getElementById('calibrateBtn').disabled = true;
+            logToMonitor('Puerto desconectado');
+        }
+
+        async function startReading() {
+            if (!port || isReading) return;
+            isReading = true;
+            try {
+                reader = port.readable.getReader();
+                const decoder = new TextDecoder();
+                while (isReading && port.readable) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    const text = decoder.decode(value, { stream: true });
+                    dataBuffer += text;
+                    let lines = dataBuffer.split('\n');
+                    dataBuffer = lines.pop();
+                    for (let line of lines) {
+                        if (line.trim() !== '') {
+                            processLine(line.trim());
+                        }
+                    }
+                }
+            } catch (err) {
+                console.error('Error de lectura:', err);
+                logToMonitor('Error de lectura: ' + err);
+            } finally {
+                if (reader) {
+                    reader.releaseLock();
+                    reader = null;
+                }
+                isReading = false;
+                document.getElementById('startBtn').disabled = false;
+                document.getElementById('stopBtn').disabled = true;
+            }
+        }
+
+        async function stopReading() {
+            isReading = false;
+            if (reader) {
+                await reader.cancel();
+                reader = null;
+            }
+            document.getElementById('startBtn').disabled = false;
+            document.getElementById('stopBtn').disabled = true;
+            logToMonitor('Lectura detenida');
+        }
+
+        // ==================== UTILIDAD PARA MAPEO DE EJES ====================
+        function getMappedValue(rawValues, axisKey) {
+            const mapping = axisMap[axisKey]; // p.ej. 'X', '-Y', etc.
+            if (!mapping) return 0;
+            const sign = mapping.startsWith('-') ? -1 : 1;
+            const source = mapping.replace('-', '').toLowerCase(); // 'x', 'y', 'z'
+            const raw = rawValues[source]; // rawValues: { x, y, z }
+            return sign * (raw || 0);
+        }
+
+        // ==================== PROCESAMIENTO DE DATOS ====================
+        function processLine(line) {
+            logToMonitor(line);
+
+            const parts = line.split(',');
+            if (parts.length < 12) {
+                return;
+            }
+
+            const mac = parts[0].trim();
+            const timestamp = parseFloat(parts[1]);
+            // Datos crudos originales
+            const rawAx = parseFloat(parts[2]);
+            const rawAy = parseFloat(parts[3]);
+            const rawAz = parseFloat(parts[4]);
+            const rawGx = parseFloat(parts[5]);
+            const rawGy = parseFloat(parts[6]);
+            const rawGz = parseFloat(parts[7]);
+            const rawMx = parseFloat(parts[8]);
+            const rawMy = parseFloat(parts[9]);
+            const rawMz = parseFloat(parts[10]);
+            const t = parseFloat(parts[11]);
+
+            if (isNaN(rawAx) || isNaN(rawAy) || isNaN(rawAz) || isNaN(rawGx) || isNaN(rawGy) || isNaN(rawGz)) {
+                return;
+            }
+
+            // Aplicar mapeo de ejes
+            const accel = {
+                x: rawAx, y: rawAy, z: rawAz
+            };
+            const gyro = {
+                x: rawGx, y: rawGy, z: rawGz
+            };
+            const mag = {
+                x: rawMx, y: rawMy, z: rawMz
+            };
+
+            const ax = getMappedValue(accel, 'ax');
+            const ay = getMappedValue(accel, 'ay');
+            const az = getMappedValue(accel, 'az');
+            const gx = getMappedValue(gyro, 'gx');
+            const gy = getMappedValue(gyro, 'gy');
+            const gz = getMappedValue(gyro, 'gz');
+            const mx = getMappedValue(mag, 'mx');
+            const my = getMappedValue(mag, 'my');
+            const mz = getMappedValue(mag, 'mz');
+
+            // Convertir giroscopio de grados/s a rad/s
+            const gxRad = gx * Math.PI / 180;
+            const gyRad = gy * Math.PI / 180;
+            const gzRad = gz * Math.PI / 180;
+
+            // Restar bias de giroscopio
+            const gxUnbiased = gxRad - gyroBias.x;
+            const gyUnbiased = gyRad - gyroBias.y;
+            const gzUnbiased = gzRad - gyroBias.z;
+
+            // Calibración de giroscopio
+            if (calibrating) {
+                calibrationSamples.push({ x: gxRad, y: gyRad, z: gzRad });
+                if (calibrationSamples.length >= CALIBRATION_SAMPLES) {
+                    let sumX = 0, sumY = 0, sumZ = 0;
+                    for (let s of calibrationSamples) {
+                        sumX += s.x;
+                        sumY += s.y;
+                        sumZ += s.z;
+                    }
+                    gyroBias.x = sumX / calibrationSamples.length;
+                    gyroBias.y = sumY / calibrationSamples.length;
+                    gyroBias.z = sumZ / calibrationSamples.length;
+                    calibrating = false;
+                    calibrationSamples = [];
+                    logToMonitor(`Calibración completada. Bias: ${gyroBias.x.toFixed(6)}, ${gyroBias.y.toFixed(6)}, ${gyroBias.z.toFixed(6)}`);
+                }
+                return; // No procesar filtro durante calibración
+            }
+
+            // Calcular dt y sampleFreq
+            let dt = 1 / sampleFreq;
+            if (!isNaN(timestamp)) {
+                if (lastTimestamp !== null) {
+                    dt = (timestamp - lastTimestamp) / 1000;
+                    if (dt > 0 && dt < 1) {
+                        sampleFreq = 1 / dt;
+                    }
+                }
+                lastTimestamp = timestamp;
+            } else if (!isNaN(t)) {
+                if (lastT !== null) {
+                    dt = (t - lastT) / 1000;
+                    if (dt > 0 && dt < 1) {
+                        sampleFreq = 1 / dt;
+                    }
+                }
+                lastT = t;
+            }
+
+            // Beta adaptativo
+            const accelMag = Math.sqrt(ax * ax + ay * ay + az * az);
+            const accelError = Math.abs(accelMag - 9.81);
+            if (accelError < 0.5) {
+                beta = 0.05;
+            } else if (accelError < 2.0) {
+                beta = 0.1;
+            } else {
+                beta = 0.5;
+            }
+
+            // Llamar filtro Madgwick
+            const useMag = !isNaN(mx) && !isNaN(my) && !isNaN(mz) && (mx !== 0 || my !== 0 || mz !== 0);
+            if (useMag) {
+                madgwickAHRSupdate(gxUnbiased, gyUnbiased, gzUnbiased, ax, ay, az, mx, my, mz);
+            } else {
+                madgwickAHRSupdateIMU(gxUnbiased, gyUnbiased, gzUnbiased, ax, ay, az);
+            }
+
+            // Calcular ángulos de Euler
+            const roll = Math.atan2(2 * (q0 * q1 + q2 * q3), 1 - 2 * (q1 * q1 + q2 * q2)) * 180 / Math.PI;
+            const pitch = Math.asin(2 * (q0 * q2 - q3 * q1)) * 180 / Math.PI;
+            const yaw = Math.atan2(2 * (q0 * q3 + q1 * q2), 1 - 2 * (q2 * q2 + q3 * q3)) * 180 / Math.PI;
+
+            const timeValue = (!isNaN(t) ? t : timestamp);
+            addDataPoint(timeValue, q0, q1, q2, q3, roll, pitch, yaw);
+
+            csvData.push({
+                mac, timestamp,
+                ax: rawAx, ay: rawAy, az: rawAz,
+                gx: rawGx, gy: rawGy, gz: rawGz,
+                mx: rawMx, my: rawMy, mz: rawMz,
+                t,
+                qw: q0, qx: q1, qy: q2, qz: q3,
+                roll, pitch, yaw
+            });
+        }
+
+        // ==================== FILTRO MADGWICK ====================
+        function invSqrt(x) {
+            return 1 / Math.sqrt(x);
+        }
+
+        function madgwickAHRSupdate(gx, gy, gz, ax, ay, az, mx, my, mz) {
+            let recipNorm;
+            let s0, s1, s2, s3;
+            let qDot1, qDot2, qDot3, qDot4;
+            let hx, hy;
+            let _2q0mx, _2q0my, _2q0mz, _2q1mx, _2bx, _2bz, _4bx, _4bz, _2q0, _2q1, _2q2, _2q3, _2q0q2, _2q2q3;
+            let q0q0, q0q1, q0q2, q0q3, q1q1, q1q2, q1q3, q2q2, q2q3, q3q3;
+
+            qDot1 = 0.5 * (-q1 * gx - q2 * gy - q3 * gz);
+            qDot2 = 0.5 * (q0 * gx + q2 * gz - q3 * gy);
+            qDot3 = 0.5 * (q0 * gy - q1 * gz + q3 * gx);
+            qDot4 = 0.5 * (q0 * gz + q1 * gy - q2 * gx);
+
+            if (!(ax === 0 && ay === 0 && az === 0)) {
+                recipNorm = invSqrt(ax * ax + ay * ay + az * az);
+                ax *= recipNorm;
+                ay *= recipNorm;
+                az *= recipNorm;
+
+                recipNorm = invSqrt(mx * mx + my * my + mz * mz);
+                mx *= recipNorm;
+                my *= recipNorm;
+                mz *= recipNorm;
+
+                _2q0mx = 2.0 * q0 * mx;
+                _2q0my = 2.0 * q0 * my;
+                _2q0mz = 2.0 * q0 * mz;
+                _2q1mx = 2.0 * q1 * mx;
+                _2q0 = 2.0 * q0;
+                _2q1 = 2.0 * q1;
+                _2q2 = 2.0 * q2;
+                _2q3 = 2.0 * q3;
+                _2q0q2 = 2.0 * q0 * q2;
+                _2q2q3 = 2.0 * q2 * q3;
+                q0q0 = q0 * q0;
+                q0q1 = q0 * q1;
+                q0q2 = q0 * q2;
+                q0q3 = q0 * q3;
+                q1q1 = q1 * q1;
+                q1q2 = q1 * q2;
+                q1q3 = q1 * q3;
+                q2q2 = q2 * q2;
+                q2q3 = q2 * q3;
+                q3q3 = q3 * q3;
+
+                hx = mx * q0q0 - _2q0my * q3 + _2q0mz * q2 + mx * q1q1 + _2q1 * my * q2 + _2q1 * mz * q3 - mx * q2q2 - mx * q3q3;
+                hy = _2q0mx * q3 + my * q0q0 - _2q0mz * q1 + _2q1mx * q2 - my * q1q1 + my * q2q2 + _2q2 * mz * q3 - my * q3q3;
+                _2bx = Math.sqrt(hx * hx + hy * hy);
+                _2bz = -_2q0mx * q2 + _2q0my * q1 + mz * q0q0 + _2q1mx * q3 - mz * q1q1 + _2q2 * my * q3 - mz * q2q2 + mz * q3q3;
+                _4bx = 2.0 * _2bx;
+                _4bz = 2.0 * _2bz;
+
+                s0 = -_2q2 * (2.0 * q1q3 - _2q0q2 - ax) + _2q1 * (2.0 * q0q1 + _2q2q3 - ay) - _2bz * q2 * (_2bx * (0.5 - q2q2 - q3q3) + _2bz * (q1q3 - q0q2) - mx) + (-_2bx * q3 + _2bz * q1) * (_2bx * (q1q2 - q0q3) + _2bz * (q0q1 + q2q3) - my) + _2bx * q2 * (_2bx * (q0q2 + q1q3) + _2bz * (0.5 - q1q1 - q2q2) - mz);
+                s1 = _2q3 * (2.0 * q1q3 - _2q0q2 - ax) + _2q0 * (2.0 * q0q1 + _2q2q3 - ay) - 4.0 * q1 * (1 - 2.0 * q1q1 - 2.0 * q2q2 - ax) + _2bz * q3 * (_2bx * (0.5 - q2q2 - q3q3) + _2bz * (q1q3 - q0q2) - mx) + (_2bx * q2 + _2bz * q0) * (_2bx * (q1q2 - q0q3) + _2bz * (q0q1 + q2q3) - my) + (_2bx * q3 - _4bz * q1) * (_2bx * (q0q2 + q1q3) + _2bz * (0.5 - q1q1 - q2q2) - mz);
+                s2 = -_2q0 * (2.0 * q1q3 - _2q0q2 - ax) + _2q3 * (2.0 * q0q1 + _2q2q3 - ay) - 4.0 * q2 * (1 - 2.0 * q1q1 - 2.0 * q2q2 - ax) + (-_4bx * q2 - _2bz * q0) * (_2bx * (0.5 - q2q2 - q3q3) + _2bz * (q1q3 - q0q2) - mx) + (_2bx * q1 + _2bz * q3) * (_2bx * (q1q2 - q0q3) + _2bz * (q0q1 + q2q3) - my) + (_2bx * q0 - _4bz * q2) * (_2bx * (q0q2 + q1q3) + _2bz * (0.5 - q1q1 - q2q2) - mz);
+                s3 = _2q1 * (2.0 * q1q3 - _2q0q2 - ax) + _2q2 * (2.0 * q0q1 + _2q2q3 - ay) + (-_4bx * q3 + _2bz * q1) * (_2bx * (0.5 - q2q2 - q3q3) + _2bz * (q1q3 - q0q2) - mx) + (-_2bx * q0 + _2bz * q2) * (_2bx * (q1q2 - q0q3) + _2bz * (q0q1 + q2q3) - my) + _2bx * q1 * (_2bx * (q0q2 + q1q3) + _2bz * (0.5 - q1q1 - q2q2) - mz);
+                recipNorm = invSqrt(s0 * s0 + s1 * s1 + s2 * s2 + s3 * s3);
+                s0 *= recipNorm;
+                s1 *= recipNorm;
+                s2 *= recipNorm;
+                s3 *= recipNorm;
+
+                qDot1 -= beta * s0;
+                qDot2 -= beta * s1;
+                qDot3 -= beta * s2;
+                qDot4 -= beta * s3;
+            }
+
+            q0 += qDot1 * (1.0 / sampleFreq);
+            q1 += qDot2 * (1.0 / sampleFreq);
+            q2 += qDot3 * (1.0 / sampleFreq);
+            q3 += qDot4 * (1.0 / sampleFreq);
+
+            recipNorm = invSqrt(q0 * q0 + q1 * q1 + q2 * q2 + q3 * q3);
+            q0 *= recipNorm;
+            q1 *= recipNorm;
+            q2 *= recipNorm;
+            q3 *= recipNorm;
+        }
+
+        function madgwickAHRSupdateIMU(gx, gy, gz, ax, ay, az) {
+            let recipNorm;
+            let s0, s1, s2, s3;
+            let qDot1, qDot2, qDot3, qDot4;
+            let _2q0, _2q1, _2q2, _2q3, _4q0, _4q1, _4q2, _8q1, _8q2, q0q0, q1q1, q2q2, q3q3;
+
+            qDot1 = 0.5 * (-q1 * gx - q2 * gy - q3 * gz);
+            qDot2 = 0.5 * (q0 * gx + q2 * gz - q3 * gy);
+            qDot3 = 0.5 * (q0 * gy - q1 * gz + q3 * gx);
+            qDot4 = 0.5 * (q0 * gz + q1 * gy - q2 * gx);
+
+            if (!(ax === 0 && ay === 0 && az === 0)) {
+                recipNorm = invSqrt(ax * ax + ay * ay + az * az);
+                ax *= recipNorm;
+                ay *= recipNorm;
+                az *= recipNorm;
+
+                _2q0 = 2.0 * q0;
+                _2q1 = 2.0 * q1;
+                _2q2 = 2.0 * q2;
+                _2q3 = 2.0 * q3;
+                _4q0 = 4.0 * q0;
+                _4q1 = 4.0 * q1;
+                _4q2 = 4.0 * q2;
+                _8q1 = 8.0 * q1;
+                _8q2 = 8.0 * q2;
+                q0q0 = q0 * q0;
+                q1q1 = q1 * q1;
+                q2q2 = q2 * q2;
+                q3q3 = q3 * q3;
+
+                s0 = _4q0 * q2q2 + _2q2 * ax + _4q0 * q1q1 - _2q1 * ay;
+                s1 = _4q1 * q3q3 - _2q3 * ax + 4.0 * q0q0 * q1 - _2q0 * ay - _4q1 + _8q1 * q1q1 + _8q1 * q2q2 + _4q1 * az;
+                s2 = 4.0 * q0q0 * q2 + _2q0 * ax + _4q2 * q3q3 - _2q3 * ay - _4q2 + _8q2 * q1q1 + _8q2 * q2q2 + _4q2 * az;
+                s3 = 4.0 * q1q1 * q3 - _2q1 * ax + 4.0 * q2q2 * q3 - _2q2 * ay;
+                recipNorm = invSqrt(s0 * s0 + s1 * s1 + s2 * s2 + s3 * s3);
+                s0 *= recipNorm;
+                s1 *= recipNorm;
+                s2 *= recipNorm;
+                s3 *= recipNorm;
+
+                qDot1 -= beta * s0;
+                qDot2 -= beta * s1;
+                qDot3 -= beta * s2;
+                qDot4 -= beta * s3;
+            }
+
+            q0 += qDot1 * (1.0 / sampleFreq);
+            q1 += qDot2 * (1.0 / sampleFreq);
+            q2 += qDot3 * (1.0 / sampleFreq);
+            q3 += qDot4 * (1.0 / sampleFreq);
+
+            recipNorm = invSqrt(q0 * q0 + q1 * q1 + q2 * q2 + q3 * q3);
+            q0 *= recipNorm;
+            q1 *= recipNorm;
+            q2 *= recipNorm;
+            q3 *= recipNorm;
+        }
+
+        // ==================== MONITOR SERIAL ====================
+        function logToMonitor(message) {
+            const monitor = document.getElementById('serialMonitor');
+            monitor.innerHTML += message + '<br>';
+            while (monitor.childNodes.length > 200) {
+                monitor.removeChild(monitor.firstChild);
+            }
+            monitor.scrollTop = monitor.scrollHeight;
+        }
+
+        // ==================== GUARDAR CSV ====================
+        function saveCSV() {
+            if (csvData.length === 0) {
+                alert('No hay datos para guardar.');
+                return;
+            }
+            let csv = 'MAC,timestamp,Ax_raw,Ay_raw,Az_raw,Gx_raw,Gy_raw,Gz_raw,Mx_raw,My_raw,Mz_raw,t,Qw,Qx,Qy,Qz,Roll,Pitch,Yaw\n';
+            for (let row of csvData) {
+                csv += `${row.mac},${row.timestamp},${row.ax},${row.ay},${row.az},${row.gx},${row.gy},${row.gz},${row.mx},${row.my},${row.mz},${row.t},${row.qw},${row.qx},${row.qy},${row.qz},${row.roll},${row.pitch},${row.yaw}\n`;
+            }
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'madgwick_data.csv';
+            a.click();
+            URL.revokeObjectURL(url);
+            logToMonitor('CSV guardado con ' + csvData.length + ' muestras.');
+        }
+
+        // ==================== EVENTOS DE BOTONES ====================
+        document.getElementById('connectBtn').addEventListener('click', () => {
+            if (authorizedPorts.length > 0) {
+                connectSelectedPort();
+            } else {
+                connectPort();
+            }
+        });
+        document.getElementById('disconnectBtn').addEventListener('click', disconnectPort);
+        document.getElementById('startBtn').addEventListener('click', startReading);
+        document.getElementById('stopBtn').addEventListener('click', stopReading);
+        document.getElementById('calibrateBtn').addEventListener('click', () => {
+            calibrating = true;
+            calibrationSamples = [];
+            logToMonitor('Calibración iniciada. Mantén el sensor inmóvil durante unos segundos...');
+        });
+        document.getElementById('saveBtn').addEventListener('click', saveCSV);
+        document.getElementById('clearBtn').addEventListener('click', () => {
+            timeArr = []; qwArr = []; qxArr = []; qyArr = []; qzArr = [];
+            rollArr = []; pitchArr = []; yawArr = [];
+            csvData = [];
+            chart1.data.labels = [];
+            chart1.data.datasets.forEach(ds => ds.data = []);
+            chart2.data.labels = [];
+            chart2.data.datasets.forEach(ds => ds.data = []);
+            chart1.update();
+            chart2.update();
+            logToMonitor('Gráficos y datos limpiados.');
+        });
+        document.getElementById('resetMappingBtn').addEventListener('click', resetMapping);
+    </script>
+</body>
+</html>
